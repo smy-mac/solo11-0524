@@ -9,10 +9,13 @@ TABLES = ('track_units', 'topologies', 'rules', 'sleeper_cells', 'ballast_bins',
           'bed_jobs', 'tamping_passes', 'level_surveys', 'ballast_entries',
           'rail_runs', 'rail_jobs', 'cuts', 'pull_receipts', 'weld_receipts',
           'lockings', 'turnouts', 'blade_positions', 'conversions', 'stroke_receipts',
-          'lock_witnesses', 'rectifications', 'observations')
+          'lock_witnesses', 'rectifications', 'observations',
+          'power_supplies', 'power_orders', 'power_grants',
+          'power_incidents', 'power_reinspections')
 ROOTS = {'bed': ('sleeper_cells', 'ballast_bins', 'bed_jobs', 'level_surveys', 'track_units'),
          'rail': ('rail_runs', 'rail_jobs', 'cuts'),
-         'turnout': ('turnouts', 'conversions')}
+         'turnout': ('turnouts', 'conversions'),
+         'power': ('power_orders', 'power_supplies')}
 
 
 # Scalar relationships also live in SQLite, independently of action validation.
@@ -35,6 +38,11 @@ REFERENCES = {
     'conversions': {'turnout': 'turnouts'},
     'lock_witnesses': {'turnout': 'turnouts'},
     'rectifications': {'turnout': 'turnouts'},
+    'power_orders': {'supply': 'power_supplies'},
+    'power_grants': {'order': 'power_orders', 'supply': 'power_supplies', 'turnout': 'turnouts'},
+    'power_incidents': {'supply': 'power_supplies', 'turnout': 'turnouts',
+                        'conversion': 'conversions'},
+    'power_reinspections': {'supply': 'power_supplies', 'anomaly': 'power_incidents'},
 }
 
 STATES = {
@@ -43,6 +51,7 @@ STATES = {
     'conversions': ('moving', 'returning', 'suspended', 'blocked', 'cancelled', 'arrived',
                     'return_arrived', 'returned', 'validation_leg_complete', 'complete'),
     'rectifications': ('pending', 'validating', 'awaiting_witnesses', 'complete'),
+    'power_supplies': ('qualified', 'stopped'),
 }
 
 
@@ -86,7 +95,8 @@ def initialize(db):
     db.executescript('''BEGIN IMMEDIATE;
         CREATE TABLE IF NOT EXISTS requests (
             seq INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE,
-            input TEXT NOT NULL CHECK(json_valid(input)), result TEXT CHECK(json_valid(result)));
+            input TEXT NOT NULL CHECK(json_valid(input)),
+            result TEXT CHECK(result IS NULL OR json_valid(result)));
         CREATE TABLE IF NOT EXISTS facts (
             id TEXT PRIMARY KEY NOT NULL, content TEXT NOT NULL CHECK(json_valid(content)),
             seq INTEGER NOT NULL UNIQUE REFERENCES requests(seq));
@@ -272,6 +282,7 @@ EVIDENCE_TABLES = {
     'bed': ('tamping_passes', 'ballast_entries', 'level_surveys'),
     'rail': ('cuts', 'pull_receipts', 'weld_receipts', 'lockings', 'observations'),
     'turnout': ('blade_positions', 'stroke_receipts', 'lock_witnesses', 'rectifications', 'observations'),
+    'power': ('power_grants', 'power_incidents', 'power_reinspections'),
 }
 
 

@@ -1,3 +1,4 @@
+from .power import check_ordinary_segment, gate_start, record_exception
 from .scope import turnout_ready
 from .service import opening
 from .values import Rejected, name, number, pair, require, unique
@@ -71,11 +72,15 @@ def start(step, p):
     require((purpose == 'validation') == needs_validation, 'validation_required')
     if needs_validation:
         require(len(rect['legs']) < 2 and (not rect['legs'] or target == rect['origin']), 'validation_direction')
+    # 电源排程资格闸口：未加入电源批次的道岔返回 None，沿用原报送流程。
+    power_grant = gate_start(step, state, target, purpose)
     step.scope('turnouts', scope_units(state))
     ident = name(p['conversion'])
     step.put('conversions', ident, dict(turnout=step.obj, target=target, origin=origin,
              generation=state['generation'], status='moving', segments=[], returns=[], energy=0,
-             return_energy=0, last_end=step.time, purpose='validation' if needs_validation else 'normal'), new=True)
+             return_energy=0, last_end=step.time,
+             purpose='validation' if needs_validation else 'normal',
+             power=power_grant), new=True)
     state.update(active=ident, locking=None, arrival=None)
     step.put('turnouts', step.obj, state)
 
@@ -163,6 +168,15 @@ def stroke(step, p):
                             (work[energy_key] > rules['total_energy'], 'total_energy_limit')):
         if condition:
             reasons.append(code)
+    power_grant = work.get('power')
+    if kind == 'segment' and power_grant:
+        # 供电时段与本段上限是硬资格：违规整笔拒绝，位置/能量/下一段序号均不前进。
+        check_ordinary_segment(step, power_grant, p, no)
+    if abnormal and power_grant:
+        # 已确认的异常行程照常入账，并在同一事务内停止该电源的普通送电。
+        reasons.extend(record_exception(step, power_grant, ident=ident, no=no,
+                                        start=step.start, end=step.time, power=power,
+                                        positions=after, energy=energy))
     segments.append(step.fact)
     work['last_end'] = step.time
     set_position(step, state, after)

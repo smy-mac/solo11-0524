@@ -76,12 +76,13 @@ def opening(step, p, units):
 
 
 def handler(system, mode, kind):
-    from . import bed, geometry, rail, turnout, witnesses
+    from . import bed, geometry, rail, turnout, witnesses, power
     registry = {'bed': (bed.REGISTER | {'topology': topology, 'rules': rules}, bed.EXECUTE | geometry.EXECUTE),
                 'rail': (rail.REGISTER | {'topology': topology, 'rules': rules}, rail.EXECUTE),
-                'turnout': (turnout.REGISTER | {'topology': topology, 'rules': rules}, turnout.EXECUTE | witnesses.EXECUTE)}
+                'turnout': (turnout.REGISTER | {'topology': topology, 'rules': rules}, turnout.EXECUTE | witnesses.EXECUTE),
+                'power': (power.REGISTER, power.EXECUTE)}
     require(system in registry and mode in ('register', 'execute'), 'unknown_action')
     actions = registry[system][mode == 'execute']
     require(kind in actions, 'unknown_action', kind)
-    plans = {'topology', 'rules', 'job', 'pause', 'cancel', 'resume', 'start', 'begin_return'}
+    plans = {'topology', 'rules', 'job', 'pause', 'cancel', 'resume', 'start', 'begin_return', 'sign'}
     return actions[kind], kind not in plans

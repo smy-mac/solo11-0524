@@ -8,10 +8,10 @@ from .values import Rejected, dump, load, name, number, require
 TABLES = ('track_units', 'topologies', 'rules', 'sleeper_cells', 'ballast_bins',
           'bed_jobs', 'tamping_passes', 'level_surveys', 'ballast_entries',
           'rail_runs', 'rail_jobs', 'cuts', 'pull_receipts', 'weld_receipts',
-          'lockings', 'turnouts', 'blade_positions', 'conversions', 'stroke_receipts',
-          'lock_witnesses', 'rectifications', 'observations')
+          'lockings', 'spare_rails', 'replacements', 'turnouts', 'blade_positions',
+          'conversions', 'stroke_receipts', 'lock_witnesses', 'rectifications', 'observations')
 ROOTS = {'bed': ('sleeper_cells', 'ballast_bins', 'bed_jobs', 'level_surveys', 'track_units'),
-         'rail': ('rail_runs', 'rail_jobs', 'cuts'),
+         'rail': ('rail_runs', 'rail_jobs', 'cuts', 'spare_rails', 'replacements'),
          'turnout': ('turnouts', 'conversions')}
 
 
@@ -29,6 +29,7 @@ REFERENCES = {
     'pull_receipts': {'cut': 'cuts'},
     'weld_receipts': {'cut': 'cuts'},
     'lockings': {'run': 'rail_runs', 'weld': 'weld_receipts'},
+    'replacements': {'run': 'rail_runs', 'cut': 'cuts', 'spare': 'spare_rails'},
     'turnouts': {'rules': 'rules', 'topology': 'topologies'},
     'blade_positions': {'id': 'turnouts'},
     'stroke_receipts': {'conversion': 'conversions'},
@@ -86,7 +87,7 @@ def initialize(db):
     db.executescript('''BEGIN IMMEDIATE;
         CREATE TABLE IF NOT EXISTS requests (
             seq INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE,
-            input TEXT NOT NULL CHECK(json_valid(input)), result TEXT CHECK(json_valid(result)));
+            input TEXT NOT NULL CHECK(json_valid(input)), result TEXT CHECK(result IS NULL OR json_valid(result)));
         CREATE TABLE IF NOT EXISTS facts (
             id TEXT PRIMARY KEY NOT NULL, content TEXT NOT NULL CHECK(json_valid(content)),
             seq INTEGER NOT NULL UNIQUE REFERENCES requests(seq));
@@ -270,7 +271,8 @@ def load_input(text):
 
 EVIDENCE_TABLES = {
     'bed': ('tamping_passes', 'ballast_entries', 'level_surveys'),
-    'rail': ('cuts', 'pull_receipts', 'weld_receipts', 'lockings', 'observations'),
+    'rail': ('cuts', 'pull_receipts', 'weld_receipts', 'lockings', 'spare_rails',
+             'replacements', 'observations'),
     'turnout': ('blade_positions', 'stroke_receipts', 'lock_witnesses', 'rectifications', 'observations'),
 }
 

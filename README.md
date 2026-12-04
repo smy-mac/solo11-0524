@@ -56,6 +56,7 @@ python3 -B -m unittest
 | `bed job` | 作业 ID。`unit,l,w,f,target_no`。 |
 | `rail run` | 钢轨段 ID。`units,L0,T0,a,k,length,state`，状态为 `continuous_locked`、`continuous` 或 `unknown`。 |
 | `rail job` | 释放作业 ID。`run`。 |
+| `rail spare` | 备轨 ID。`T0,a,k,length,observation`。初始料段为原备轨坐标上的半开区间 `[0,length)`，后续按装入实绩劈成余段。 |
 | `turnout turnout` | 道岔 ID。`units,travel,state,baseline_ready,baseline_rail`。`travel` 为两尖轨行程数组，`state` 为 `A`、`B` 或 `unknown`，最后两项为具名期初就绪和既有可信钢轨的布尔声明。 |
 
 实物期初 `cell`、`bin`、`run`、`turnout` 载荷都需要 `topology,rules,observation`，信封需要事实身份。`topology`、`rules`、`job` 为计划或登记命令。
@@ -70,8 +71,10 @@ python3 -B -m unittest
 
 ### 钢轨
 
-- `cut` 用钢轨段 ID 和 `job,cut,units,unit,position,gap`。`exception_cut` 另需 `confirmed:true`。`cancel` 用释放作业 ID，已发生的开口保持。
+- `cut` 用钢轨段 ID 和 `job,cut,units,unit,position,gap`。`exception_cut` 另需 `confirmed:true`。`cancel` 用释放作业 ID，已发生的开口保持。计划换料的切口在 `cut` 载荷另填 `replacement:true`，未报装入实绩前普通焊接一律受阻。
 - `pull` 用钢轨段 ID 和 `cut,previous,no,delta,gap,temperature,device,peak,capability`。`previous` 指当前切口的最后实作。超力后用 `remeasure`，填写 `cut,previous,length,gap,observation`，再提交新合格实拉。
+- `replace` 用钢轨段 ID 和 `cut,previous,spare,start,end,removed,length,remnants`。`spare` 为备轨或余段编号，`[start,end)` 是装入段在原备轨坐标上的半开区间，区间长度必须等于 `length`（装入段参考自由长度）；`removed` 是拆下段在参考温度下的自由长度；`remnants` 逐项给出劈开余段的 `id,start,end`，须与实际边界完全一致。备轨的 `T0,a,k` 必须与钢轨段相同。一次结清区间：占用料段转 `superseded`、装入区间以实绩号记为 `installed` 并追溯原轨坐标，余段当场按 `remnant_issued` 发出，钢轨段参考长度按 `L0-removed+length` 更新，切口须重新取得合格拉伸。同文重放返回原回执，不重复占料或调整长度。
+- `stockin` 用备轨 ID 和 `spare,start,end` 报送独立余料入库实测。安装回执已结清的坐标再报入库返回 `spare_interval_unavailable`，不会生成第二份可用料；与既有区间均不相交的坐标才立为新料段。
 - `weld` 用钢轨段 ID 和 `cut,previous,gap,completed,length`。`exception_weld` 另需 `confirmed:true`，闭口事实与待核质量分列。`review_weld` 另填 `observation`，引用当前焊接实绩。
 - `lock` 用钢轨段 ID 和 `weld,temperature`，其中 `temperature` 为 `{id,source,device,temperature,capability,time}`。锁定前核对焊缝、开口状态、几何代次、中性温度和合成设备力。
 
@@ -88,5 +91,5 @@ python3 -B -m unittest
 - 输入或关系错误包括 `invalid_input`、`invalid_number`、`number_out_of_range`、`invalid_identity`、`invalid_relationship`、`duplicate_relationship`、`invalid_neighbor`、`unknown_object`、`unknown_action`、`unconfirmed_fact`、`physical_identity_conflict`、`duplicate_identity`。
 - 并发、顺序与证据拒绝包括 `missing_version`、`stale_version`、`invalid_versions`、`time_conflict`、`stale_fact_reference`、`old_generation`、`future_observation`、`pass_sequence`、`pull_sequence`、`segment_sequence`。
 - 道床预核包括 `open_cut`、`lift_limit`、`insufficient_ballast`、`unreconciled_ballast`、`unverified_ballast`、`height_unknown`、`job_not_active`、`base_not_ready`。已保存事实或观测可标 `force_limit`、`exception_pass`、`missing_point`、`conflicting_point`、`stale_or_unknown_point`、`cross`、`slope`、`slope_change`。
-- 钢轨预核包括 `cut_interlock`、`cut_state`、`remeasure_required`、`good_pull_required`、`weld_not_closed`、`weld_length_mismatch`、`weld_review_required`、`current_weld_required`、`temperature_not_current`、`neutral_limit`、`thermal_force_limit`。成功保留的异常可标 `exception_cut`、`peak_force_limit`、`exception_weld`。
+- 钢轨预核包括 `cut_interlock`、`cut_state`、`remeasure_required`、`good_pull_required`、`replacement_required`、`replacement_not_planned`、`spare_interval_unavailable`、`weld_not_closed`、`weld_length_mismatch`、`weld_review_required`、`current_weld_required`、`temperature_not_current`、`neutral_limit`、`thermal_force_limit`。成功保留的异常可标 `exception_cut`、`peak_force_limit`、`exception_weld`。
 - 道岔预核包括 `rail_unlocked`、`rail_unknown`、`base_not_ready`、`position_unknown`、`not_at_origin`、`active_conversion`、`conversion_not_active`、`conversion_state`、`validation_required`、`arrival_required`、`witness_time`。已保存的受阻原因可包含 `nonmonotone`、`thrust_limit`、`segment_energy_limit`、`total_energy_limit`、`gap_limit`、`witness_direction`、`witness_not_independent`。

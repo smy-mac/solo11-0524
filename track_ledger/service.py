@@ -5,7 +5,7 @@ DEFAULTS = dict(max_lift=8, force_min=10, force_max=100, cross=4, slope='0.02',
                 slope_change='0.02', neutral_min=24000, neutral_max=32000,
                 thrust=100, segment_energy=1000, total_energy=2000, gap=2)
 
-NUMERIC = set(DEFAULTS) | set('km l w f capacity balance target_no no h force L0 T0 a k length coefficient gap delta peak capability temperature generation start end power thrust left right height amount verified_amount time position'.split())
+NUMERIC = set(DEFAULTS) | set('km l w f capacity balance target_no no h force L0 T0 a k length coefficient gap delta peak capability temperature generation start end power thrust left right height amount verified_amount time position removed'.split())
 
 
 def normalize_payload(payload, field=None):

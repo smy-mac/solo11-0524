@@ -5,6 +5,8 @@ from .values import name, number, require, unique
 
 
 def register(step, p):
+    if step.request['kind'] == 'spare':
+        return spare(step, p)
     top = step.get('topologies', name(p['topology']))
     coeffs = top['rails'].get(step.obj)
     require(coeffs, 'invalid_relationship')
@@ -74,10 +76,12 @@ def cut(step, p):
     run.update(continuity='open', locking=None, weld=None)
     job['cuts'].append(cutid)
     job['status'] = 'cut'
+    replacement = p.get('replacement') is True
     step.scope('rail_runs', units)
     step.put('cuts', cutid, step.evidence(run=step.obj, job=jobid, units=units, unit=unit, position=point,
              gap=number(p['gap'], positive=True), open=True, candidate=run['length'], last=step.fact,
-             pulls=[], needs_remeasure=False, needs_good_pull=False, weld=None, generation=run['generation']), new=True)
+             pulls=[], needs_remeasure=False, needs_good_pull=False, weld=None, generation=run['generation'],
+             replacement=replacement, replacement_done=False), new=True)
     step.put('rail_jobs', jobid, job)
     step.put('rail_runs', step.obj, run)
     cut_opened(step, units)
@@ -143,6 +147,8 @@ def weld(step, p):
         reasons.append('good_pull_required')
     if state['generation'] != run['generation'] or length != state['candidate']:
         reasons.append('weld_length_mismatch')
+    if state.get('replacement') and not state.get('replacement_done'):
+        reasons.append('replacement_required')
     if review:
         require(state['weld'] and state['weld']['quality'] == 'review' and name(p['observation']), 'review_not_required')
     if abnormal:
@@ -200,6 +206,106 @@ def lock(step, p):
     return dict(assessment=check)
 
 
-REGISTER = {'run': register, 'job': plan}
+def spare(step, p):
+    length = number(p['length'], positive=True)
+    state = dict(L0=length, T0=number(p['T0']), a=number(p['a'], positive=True, ratio=True),
+                 k=number(p['k'], positive=True), length=length,
+                 pieces=[dict(id=step.obj, start=0, end=length, status='available',
+                              parent=step.obj, spare=step.obj, installed=None)],
+                 observation=step.evidence(observation=name(p['observation'])))
+    step.scope('spare_rails')
+    step.put('spare_rails', step.obj, state, new=True)
+
+
+def _declared_remnants(p):
+    declared = p.get('remnants', [])
+    require(isinstance(declared, list), 'invalid_input')
+    result = []
+    for item in declared:
+        require(isinstance(item, dict), 'invalid_input')
+        result.append((name(item['id']), number(item['start']), number(item['end'])))
+    return result
+
+
+def replace(step, p):
+    cutid, state, run = cut_context(step, p)
+    require(state.get('replacement') and not state.get('replacement_done'), 'replacement_not_planned')
+    spare_id = name(p['spare'])
+    material = step.get('spare_rails', spare_id)
+    # 验收用同一参考温度、同一膨胀系数和刚度的合成轨料。
+    require((material['T0'], material['a'], material['k']) == (run['T0'], run['a'], run['k']),
+            'invalid_relationship')
+    start = number(p['start'])
+    end = number(p['end'])
+    require(0 <= start < end, 'number_out_of_range')
+    removed = number(p['removed'], positive=True)
+    pieces = material['pieces']
+    host = next((piece for piece in pieces if piece['status'] == 'available' and
+                 piece['start'] <= start and end <= piece['end']), None)
+    # 重叠（含按余段新编号重报原坐标）一律挡住。
+    require(host is not None, 'spare_interval_unavailable', dict(spare=spare_id, start=start, end=end))
+    planned = [(ident, left, right) for ident, left, right in _declared_remnants(p)
+               if not (left == start and right == end)]
+    expected_spans = [(left, right)
+                      for left, right in ((host['start'], start), (end, host['end'])) if left < right]
+    require([(left, right) for _, left, right in planned] == expected_spans, 'invalid_relationship')
+    require(len({ident for ident, _, _ in planned}) == len(planned) and
+            all(ident not in {piece['id'] for piece in pieces} for ident, _, _ in planned),
+            'duplicate_identity')
+    installed_length = end - start
+    # 区间长度即装入段在参考温度下的自由长度。
+    require(installed_length == number(p['length'], positive=True), 'weld_length_mismatch')
+    host.update(status='superseded', superseded_by=step.fact)
+    remnants = []
+    for (new_id, _, _), (span_left, span_right) in zip(planned, expected_spans):
+        piece = dict(id=new_id, start=span_left, end=span_right, status='available',
+                     parent=material.get('parent', spare_id), spare=spare_id, installed=None)
+        pieces.append(piece)
+        remnants.append(piece)
+    pieces.append(dict(id=step.fact, start=start, end=end, status='installed',
+                       parent=material.get('parent', spare_id), spare=spare_id,
+                       installed=dict(run=step.obj, cut=cutid, time=step.time)))
+    # 重新锁定与后续候选评估的口径：原参考长度 - 拆下长度 + 装入长度。
+    reference = run['L0'] - removed + installed_length
+    require(reference > 0, 'length_nonpositive')
+    run['L0'] = reference
+    run.setdefault('replacements', []).append(step.fact)
+    state.update(replacement_done=True, replacement=step.fact, last=step.fact, needs_good_pull=True)
+    receipt = step.evidence(run=step.obj, cut=cutid, spare=spare_id, previous=p['previous'],
+                            start=start, end=end, removed=removed, installed=installed_length,
+                            reference_length=reference,
+                            remnants=[dict(id=piece['id'], start=piece['start'], end=piece['end'],
+                                           parent=piece['parent']) for piece in remnants],
+                            # 现场交接采用安装回执当班发出余段的办法。
+                            material_status='remnant_issued')
+    step.put('replacements', step.fact, receipt, new=True)
+    step.put('spare_rails', spare_id, material)
+    step.put('cuts', cutid, state)
+    step.scope('spare_rails')
+    step.put('rail_runs', step.obj, run)
+    return dict(reasons=[], start=start, end=end, removed=removed, installed=installed_length,
+                reference_length=reference, material_status='remnant_issued',
+                remnants=receipt['remnants'])
+
+
+def stockin(step, p):
+    spare_id = name(p['spare'])
+    material = step.get('spare_rails', spare_id)
+    start = number(p['start'])
+    end = number(p['end'])
+    require(0 <= start < end, 'number_out_of_range')
+    # 安装回执已按原轨坐标结清余段边界，独立入库不得再生成一份可用料。
+    require(not any(piece['start'] < end and start < piece['end'] for piece in material['pieces']),
+            'spare_interval_unavailable', dict(spare=spare_id, start=start, end=end))
+    piece = dict(id=step.fact, start=start, end=end, status='available',
+                 parent=material.get('parent', spare_id), spare=spare_id, installed=None)
+    material['pieces'].append(piece)
+    step.put('spare_rails', spare_id, material)
+    step.scope('spare_rails')
+    return dict(piece=dict(id=step.fact, start=start, end=end))
+
+
+REGISTER = {'run': register, 'job': plan, 'spare': spare}
 EXECUTE = {'cancel': cancel, 'cut': cut, 'exception_cut': cut, 'pull': pull, 'remeasure': remeasure,
-           'weld': weld, 'exception_weld': weld, 'review_weld': weld, 'lock': lock}
+           'weld': weld, 'exception_weld': weld, 'review_weld': weld, 'lock': lock,
+           'replace': replace, 'stockin': stockin}

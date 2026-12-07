@@ -1,3 +1,4 @@
+from .continuation import certify, gate_pull, gate_weld, register_shift
 from .rail_thermal import assessment, neutral
 from .scope import cut_opened
 from .service import opening
@@ -105,16 +106,38 @@ def pull(step, p):
     gap = number(p['gap'], 0)
     peak = number(p['peak'], 0)
     capability = number(p['capability'], 0)
+    ticket_id = p.get('ticket')
+    if ticket_id is not None:
+        ticket_id = name(ticket_id)
+    # 焊前续办核定启用时，这一遍必须是获准路线上当下可办的下一张票；
+    # 核对不过直接拒绝，不消耗票、不追加拉伸实绩。
+    certid, cert = gate_pull(step, cutid, state, ticket_id, increment, gap)
     reasons = ['peak_force_limit'] if peak > capability else []
     state.update(candidate=length, gap=gap, last=step.fact, needs_remeasure=bool(reasons),
                  needs_good_pull=bool(reasons))
     state['pulls'].append(step.fact)
     step.put('pull_receipts', step.fact, step.evidence(cut=cutid, previous=p['previous'], no=no,
              delta=increment, length=length, gap=gap, temperature=number(p['temperature']),
-             device=name(p['device']), peak=peak, capability=capability, reasons=reasons), new=True)
+             device=name(p['device']), peak=peak, capability=capability, reasons=reasons,
+             **({'ticket': ticket_id} if ticket_id is not None else {})), new=True)
     step.put('cuts', cutid, state)
+    if cert is not None:
+        cert['steps'].append(dict(ticket=ticket_id, no=no, pull=step.fact, delta=increment,
+                                   length=length, gap=gap, reasons=reasons))
+        cert['used_tickets'].append(ticket_id)
+        if reasons:
+            # 超自身峰值能力的受阻拉伸沿用原受阻实绩；原核定随即停止，不能复活。
+            cert['status'] = 'blocked'
+            cert['blocked_by'] = step.fact
+        elif len(cert['steps']) == len(cert['issuance']['route']):
+            cert['route_completed'] = True
+        step.put('continuation_certs', certid, cert)
     check = assessment(run, step.get('rules', run['rules']), length=length)
-    return dict(reasons=reasons, length=length, candidate=check)
+    result = dict(reasons=reasons, length=length, candidate=check)
+    if cert is not None:
+        result['certificate'] = certid
+        result['route_completed'] = cert.get('route_completed', False)
+    return result
 
 
 def remeasure(step, p):
@@ -143,6 +166,9 @@ def weld(step, p):
         reasons.append('good_pull_required')
     if state['generation'] != run['generation'] or length != state['candidate']:
         reasons.append('weld_length_mismatch')
+    # 核定启用时，焊接入口独立核对当前实位能否交出获准焊口；已有合格拉伸不等于
+    # 核定完成，路线上剩余票未报齐或终点不在获准区间都在此拒绝。
+    certid, cert = gate_weld(step, cutid, state, run, length, reasons)
     if review:
         require(state['weld'] and state['weld']['quality'] == 'review' and name(p['observation']), 'review_not_required')
     if abnormal:
@@ -161,6 +187,10 @@ def weld(step, p):
         run['length'] = length
         run['weld'] = step.fact if not reasons and not run['open_cuts'] else None
         step.put('rail_runs', step.obj, run)
+        if cert is not None and len(cert['steps']) == len(cert['issuance']['route']):
+            cert['status'] = 'completed'
+            cert['completed_weld'] = step.fact
+            step.put('continuation_certs', certid, cert)
     return dict(reasons=reasons, continuity=run['continuity'])
 
 
@@ -200,6 +230,7 @@ def lock(step, p):
     return dict(assessment=check)
 
 
-REGISTER = {'run': register, 'job': plan}
+REGISTER = {'run': register, 'job': plan, 'shift': register_shift}
 EXECUTE = {'cancel': cancel, 'cut': cut, 'exception_cut': cut, 'pull': pull, 'remeasure': remeasure,
-           'weld': weld, 'exception_weld': weld, 'review_weld': weld, 'lock': lock}
+           'weld': weld, 'exception_weld': weld, 'review_weld': weld, 'lock': lock,
+           'certify': certify}

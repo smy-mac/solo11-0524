@@ -17,7 +17,7 @@ def parser():
     commands.add_parser('demo', help='办理三条联办案例')
     commands.add_parser('audit', help='复算数据库')
     commands.add_parser('fixture', help='办理独立合成夹具').add_argument('name', choices=FIXTURES)
-    for system in ('bed', 'rail', 'turnout'):
+    for system in ('bed', 'rail', 'turnout', 'permit'):
         modes = commands.add_parser(system).add_subparsers(dest='mode', required=True)
         for mode in ('register', 'execute'):
             modes.add_parser(mode).add_argument('--input', type=Path, required=True)

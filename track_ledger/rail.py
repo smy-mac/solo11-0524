@@ -1,3 +1,4 @@
+from . import permit
 from .rail_thermal import assessment, neutral
 from .scope import cut_opened
 from .service import opening
@@ -62,6 +63,7 @@ def cut(step, p):
     else:
         require(run['active'] == jobid and not run['open_cuts'] and not job.get('plan_cancelled') and
                 job['status'] in ('planned', 'cut'), 'cut_interlock')
+        permit.authorize_cut(step, unique(p['units']))
     units = unique(p['units'])
     require(units and set(units) <= set(run['units']), 'invalid_relationship')
     unit = name(p['unit'])

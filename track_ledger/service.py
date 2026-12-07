@@ -5,7 +5,7 @@ DEFAULTS = dict(max_lift=8, force_min=10, force_max=100, cross=4, slope='0.02',
                 slope_change='0.02', neutral_min=24000, neutral_max=32000,
                 thrust=100, segment_energy=1000, total_energy=2000, gap=2)
 
-NUMERIC = set(DEFAULTS) | set('km l w f capacity balance target_no no h force L0 T0 a k length coefficient gap delta peak capability temperature generation start end power thrust left right height amount verified_amount time position'.split())
+NUMERIC = set(DEFAULTS) | set('km l w f capacity balance target_no no h force L0 T0 a k length coefficient gap delta peak capability temperature generation start end power thrust left right height amount verified_amount time position positions'.split())
 
 
 def normalize_payload(payload, field=None):
@@ -76,12 +76,14 @@ def opening(step, p, units):
 
 
 def handler(system, mode, kind):
-    from . import bed, geometry, rail, turnout, witnesses
+    from . import bed, geometry, rail, turnout, witnesses, permit
     registry = {'bed': (bed.REGISTER | {'topology': topology, 'rules': rules}, bed.EXECUTE | geometry.EXECUTE),
                 'rail': (rail.REGISTER | {'topology': topology, 'rules': rules}, rail.EXECUTE),
-                'turnout': (turnout.REGISTER | {'topology': topology, 'rules': rules}, turnout.EXECUTE | witnesses.EXECUTE)}
+                'turnout': (turnout.REGISTER | {'topology': topology, 'rules': rules}, turnout.EXECUTE | witnesses.EXECUTE),
+                'permit': (permit.REGISTER | {'topology': topology}, permit.EXECUTE)}
     require(system in registry and mode in ('register', 'execute'), 'unknown_action')
     actions = registry[system][mode == 'execute']
     require(kind in actions, 'unknown_action', kind)
-    plans = {'topology', 'rules', 'job', 'pause', 'cancel', 'resume', 'start', 'begin_return'}
+    plans = {'topology', 'rules', 'job', 'pause', 'cancel', 'resume', 'start', 'begin_return',
+             'sign', 'close', 'route'}
     return actions[kind], kind not in plans

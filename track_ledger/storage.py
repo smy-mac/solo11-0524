@@ -9,10 +9,12 @@ TABLES = ('track_units', 'topologies', 'rules', 'sleeper_cells', 'ballast_bins',
           'bed_jobs', 'tamping_passes', 'level_surveys', 'ballast_entries',
           'rail_runs', 'rail_jobs', 'cuts', 'pull_receipts', 'weld_receipts',
           'lockings', 'turnouts', 'blade_positions', 'conversions', 'stroke_receipts',
-          'lock_witnesses', 'rectifications', 'observations')
+          'lock_witnesses', 'rectifications', 'observations',
+          'routes', 'permit_batches', 'vehicle_moves')
 ROOTS = {'bed': ('sleeper_cells', 'ballast_bins', 'bed_jobs', 'level_surveys', 'track_units'),
          'rail': ('rail_runs', 'rail_jobs', 'cuts'),
-         'turnout': ('turnouts', 'conversions')}
+         'turnout': ('turnouts', 'conversions'),
+         'permit': ('permit_batches', 'routes', 'vehicle_moves')}
 
 
 # Scalar relationships also live in SQLite, independently of action validation.
@@ -35,6 +37,9 @@ REFERENCES = {
     'conversions': {'turnout': 'turnouts'},
     'lock_witnesses': {'turnout': 'turnouts'},
     'rectifications': {'turnout': 'turnouts'},
+    'routes': {'topology': 'topologies'},
+    'permit_batches': {},
+    'vehicle_moves': {},
 }
 
 STATES = {
@@ -43,6 +48,7 @@ STATES = {
     'conversions': ('moving', 'returning', 'suspended', 'blocked', 'cancelled', 'arrived',
                     'return_arrived', 'returned', 'validation_leg_complete', 'complete'),
     'rectifications': ('pending', 'validating', 'awaiting_witnesses', 'complete'),
+    'permit_batches': ('active', 'closed'),
 }
 
 
@@ -86,7 +92,8 @@ def initialize(db):
     db.executescript('''BEGIN IMMEDIATE;
         CREATE TABLE IF NOT EXISTS requests (
             seq INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE,
-            input TEXT NOT NULL CHECK(json_valid(input)), result TEXT CHECK(json_valid(result)));
+            input TEXT NOT NULL CHECK(json_valid(input)),
+            result TEXT CHECK(result IS NULL OR json_valid(result)));
         CREATE TABLE IF NOT EXISTS facts (
             id TEXT PRIMARY KEY NOT NULL, content TEXT NOT NULL CHECK(json_valid(content)),
             seq INTEGER NOT NULL UNIQUE REFERENCES requests(seq));
@@ -113,6 +120,7 @@ class Step:
         self.fact = request.get('fact_id')
         self.source = request.get('source')
         if fact_required or self.fact is not None:
+            require(self.fact is not None and self.source is not None, 'invalid_identity')
             name(self.fact)
             name(self.source)
         self.before = {}
@@ -236,7 +244,11 @@ def apply(db, system, mode, request):
                 prior = db.execute('''SELECT facts.content,requests.result FROM facts
                     JOIN requests USING(seq) WHERE facts.id=?''', (fact,)).fetchone()
             if prior:
-                require(prior[0] == physical, 'fact_conflict', fact)
+                # 同一物理事实重送允许使用新的报送时间，其余内容须逐字一致。
+                stored, incoming = load(prior[0]), load(physical)
+                stored.pop('time', None)
+                incoming.pop('time', None)
+                require(stored == incoming, 'fact_conflict', fact)
                 result = load(prior[1])
             else:
                 action, needs_fact = handler(system, mode, name(request.get('kind')))
@@ -272,6 +284,7 @@ EVIDENCE_TABLES = {
     'bed': ('tamping_passes', 'ballast_entries', 'level_surveys'),
     'rail': ('cuts', 'pull_receipts', 'weld_receipts', 'lockings', 'observations'),
     'turnout': ('blade_positions', 'stroke_receipts', 'lock_witnesses', 'rectifications', 'observations'),
+    'permit': ('vehicle_moves',),
 }
 
 
